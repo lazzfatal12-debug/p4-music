@@ -63,19 +63,34 @@ function getNode() {
 
 async function resolveTracks(query, node) {
   const isUrl = /^https?:\/\//i.test(query);
-  const identifier = isUrl ? query : `ytsearch:${query}`;
-  const result = await node.rest.resolve(identifier);
-  if (!result) return [];
+  const candidates = isUrl
+    ? [query]
+    : [`ytsearch:${query}`, `scsearch:${query}`, `spsearch:${query}`];
 
-  if (result.loadType === 'track') {
-    return [result.data];
+  for (const identifier of candidates) {
+    try {
+      const result = await node.rest.resolve(identifier);
+      if (!result) continue;
+
+      if (result.loadType === 'error' || result.loadType === 'empty') {
+        console.warn(`[Resolve] ${identifier} -> ${result.loadType}`, result.data || '');
+        continue;
+      }
+
+      if (result.loadType === 'track' && result.data) {
+        return [result.data];
+      }
+      if (result.loadType === 'search' && Array.isArray(result.data) && result.data.length) {
+        return result.data.slice(0, 1);
+      }
+      if (result.loadType === 'playlist' && result.data?.tracks?.length) {
+        return result.data.tracks;
+      }
+    } catch (err) {
+      console.error(`[Resolve] Failed for ${identifier}:`, err?.message || err);
+    }
   }
-  if (result.loadType === 'search') {
-    return result.data.slice(0, 1);
-  }
-  if (result.loadType === 'playlist') {
-    return result.data.tracks || [];
-  }
+
   return [];
 }
 
