@@ -17,6 +17,11 @@ const {
   LAVALINK_SECURE = 'false',
 } = process.env;
 
+if (!DISCORD_TOKEN || !CLIENT_ID) {
+  console.error('[Config] Missing DISCORD_TOKEN or CLIENT_ID in environment variables.');
+  process.exit(1);
+}
+
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
@@ -54,7 +59,7 @@ shoukaku.on('close', (name, code, reason) => {
   console.warn(`[Lavalink] Node "${name}" closed (${code}): ${reason}`);
 });
 
-// Queue per guild: { voiceChannelId, textChannelId, current, tracks: [] }
+// Queue per guild: { player, voiceChannelId, textChannelId, current, tracks: [] }
 const queues = new Map();
 
 function getNode() {
@@ -141,14 +146,17 @@ async function registerCommands() {
   console.log('[Discord] Slash commands registered.');
 }
 
-client.once('ready', async () => {
+async function onClientReady() {
   console.log(`[Discord] Logged in as ${client.user.tag}`);
   try {
     await registerCommands();
   } catch (err) {
     console.error('[Discord] Command registration error:', err);
   }
-});
+}
+
+client.once('clientReady', onClientReady);
+client.once('ready', onClientReady);
 
 client.on('interactionCreate', async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
@@ -252,4 +260,11 @@ client.on('interactionCreate', async (interaction) => {
   }
 });
 
-client.login(DISCORD_TOKEN);
+process.on('unhandledRejection', (err) => {
+  console.error('[Process] Unhandled rejection:', err);
+});
+
+client.login(DISCORD_TOKEN).catch((err) => {
+  console.error('[Discord] Login failed:', err);
+  process.exit(1);
+});
