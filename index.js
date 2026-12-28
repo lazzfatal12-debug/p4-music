@@ -15,6 +15,7 @@ import {
   StreamType,
 } from "@discordjs/voice";
 import ytdl from "@distube/ytdl-core";
+import YouTubeSR from "youtube-sr";
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
@@ -28,9 +29,12 @@ const queues = new Map();
 const commands = [
   new SlashCommandBuilder()
     .setName("play")
-    .setDescription("Play a YouTube link in your voice channel")
+    .setDescription("Play a YouTube URL or search by song name")
     .addStringOption((o) =>
-      o.setName("url").setDescription("YouTube video URL").setRequired(true)
+      o
+        .setName("query")
+        .setDescription("YouTube link or song name")
+        .setRequired(true)
     ),
   new SlashCommandBuilder()
     .setName("skip")
@@ -64,7 +68,9 @@ function playNext(guildId, textChannel) {
 
     stream.on("error", (err) => {
       console.error("ytdl stream error:", err);
-      textChannel?.send(`YouTube stream failed: **${next.title}**`).catch(() => {});
+      textChannel
+        ?.send(`YouTube stream failed: **${next.title}**`)
+        .catch(() => {});
       q.player.stop();
     });
 
@@ -76,7 +82,9 @@ function playNext(guildId, textChannel) {
     textChannel?.send(`Now playing: **${next.title}**`).catch(() => {});
   } catch (err) {
     console.error("Resource error:", err);
-    textChannel?.send(`Failed to start: **${next.title}**`).catch(() => {});
+    textChannel
+      ?.send(`Failed to start: **${next.title}**`)
+      .catch(() => {});
     playNext(guildId, textChannel);
   }
 }
@@ -104,19 +112,24 @@ client.on("interactionCreate", async (i) => {
       });
     }
 
-    const url = i.options.getString("url", true).trim();
-    if (!ytdl.validateURL(url)) {
-      return i.reply({
-        content: "Please provide a valid YouTube URL.",
-        ephemeral: true,
-      });
-    }
-
+    const query = i.options.getString("query", true).trim();
     await i.deferReply();
 
     try {
-      const info = await ytdl.getInfo(url);
-      const title = info.videoDetails.title;
+      let url = query;
+      let title = query;
+
+      if (ytdl.validateURL(query)) {
+        const info = await ytdl.getInfo(query);
+        title = info.videoDetails.title;
+      } else {
+        const video = await YouTubeSR.searchOne(query);
+        if (!video?.url) {
+          return i.editReply("No YouTube results found for that song name.");
+        }
+        url = video.url;
+        title = video.title || query;
+      }
 
       let q = queues.get(i.guildId);
       if (!q) {
@@ -142,7 +155,9 @@ client.on("interactionCreate", async (i) => {
         player.on(AudioPlayerStatus.Idle, () => playNext(i.guildId, i.channel));
         player.on("error", (err) => {
           console.error("Audio error:", err);
-          i.channel?.send("Playback error occurred, skipping...").catch(() => {});
+          i.channel
+            ?.send("Playback error occurred, skipping...")
+            .catch(() => {});
           playNext(i.guildId, i.channel);
         });
 
@@ -169,7 +184,11 @@ client.on("interactionCreate", async (i) => {
       }
     } catch (err) {
       console.error("YouTube play error:", err);
-      await i.editReply("Failed to load this YouTube video (blocked or unavailable).").catch(() => {});
+      await i
+        .editReply(
+          "Failed to load this YouTube video (blocked or unavailable)."
+        )
+        .catch(() => {});
     }
   }
 
