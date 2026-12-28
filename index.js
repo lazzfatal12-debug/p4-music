@@ -12,7 +12,9 @@ import {
   AudioPlayerStatus,
   VoiceConnectionStatus,
   entersState,
+  StreamType,
 } from "@discordjs/voice";
+import ytdl from "@distube/ytdl-core";
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
@@ -26,9 +28,9 @@ const queues = new Map();
 const commands = [
   new SlashCommandBuilder()
     .setName("play")
-    .setDescription("Play an audio URL/stream in your voice channel")
+    .setDescription("Play a YouTube link in your voice channel")
     .addStringOption((o) =>
-      o.setName("url").setDescription("Direct audio/stream URL").setRequired(true)
+      o.setName("url").setDescription("YouTube video URL").setRequired(true)
     ),
   new SlashCommandBuilder()
     .setName("skip")
@@ -54,12 +56,27 @@ function playNext(guildId, textChannel) {
   q.current = next;
 
   try {
-    const resource = createAudioResource(next.url);
+    const stream = ytdl(next.url, {
+      filter: "audioonly",
+      quality: "highestaudio",
+      highWaterMark: 1 << 25,
+    });
+
+    stream.on("error", (err) => {
+      console.error("ytdl stream error:", err);
+      textChannel?.send(`YouTube stream failed: **${next.title}**`).catch(() => {});
+      q.player.stop();
+    });
+
+    const resource = createAudioResource(stream, {
+      inputType: StreamType.Arbitrary,
+    });
+
     q.player.play(resource);
-    textChannel?.send(`Now playing: **${next.url}**`).catch(() => {});
+    textChannel?.send(`Now playing: **${next.title}**`).catch(() => {});
   } catch (err) {
     console.error("Resource error:", err);
-    textChannel?.send(`Failed to load: **${next.url}**`).catch(() => {});
+    textChannel?.send(`Failed to start: **${next.title}**`).catch(() => {});
     playNext(guildId, textChannel);
   }
 }
@@ -88,9 +105,9 @@ client.on("interactionCreate", async (i) => {
     }
 
     const url = i.options.getString("url", true).trim();
-    if (!/^https?:\/\//i.test(url)) {
+    if (!ytdl.validateURL(url)) {
       return i.reply({
-        content: "Please provide a valid direct http/https audio URL.",
+        content: "Please provide a valid YouTube URL.",
         ephemeral: true,
       });
     }
@@ -98,6 +115,9 @@ client.on("interactionCreate", async (i) => {
     await i.deferReply();
 
     try {
+      const info = await ytdl.getInfo(url);
+      const title = info.videoDetails.title;
+
       let q = queues.get(i.guildId);
       if (!q) {
         const connection = joinVoiceChannel({
@@ -139,17 +159,17 @@ client.on("interactionCreate", async (i) => {
         });
       }
 
-      q.tracks.push({ url, requestedBy: i.user.id });
+      q.tracks.push({ url, title, requestedBy: i.user.id });
 
       if (!q.current) {
         playNext(i.guildId, i.channel);
-        await i.editReply(`Queued & started: **${url}**`);
+        await i.editReply(`Queued & started: **${title}**`);
       } else {
-        await i.editReply(`Added to queue (#${q.tracks.length}): **${url}**`);
+        await i.editReply(`Added to queue (#${q.tracks.length}): **${title}**`);
       }
     } catch (err) {
-      console.error("Play command error:", err);
-      await i.editReply("An error occurred while trying to play that URL.").catch(() => {});
+      console.error("YouTube play error:", err);
+      await i.editReply("Failed to load this YouTube video (blocked or unavailable).").catch(() => {});
     }
   }
 
