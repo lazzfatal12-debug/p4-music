@@ -20,6 +20,14 @@ import YouTubeSR from "youtube-sr";
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 
+process.on("unhandledRejection", (err) => {
+  console.error("Unhandled Rejection:", err);
+});
+
+process.on("uncaughtException", (err) => {
+  console.error("Uncaught Exception:", err);
+});
+
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
 });
@@ -43,6 +51,11 @@ const commands = [
     .setName("stop")
     .setDescription("Stop playback and leave voice"),
 ].map((c) => c.toJSON());
+
+function shortError(err) {
+  const msg = err?.message || String(err || "Unknown error");
+  return msg.replace(/\s+/g, " ").slice(0, 180);
+}
 
 function playNext(guildId, textChannel) {
   const q = queues.get(guildId);
@@ -69,7 +82,7 @@ function playNext(guildId, textChannel) {
     stream.on("error", (err) => {
       console.error("ytdl stream error:", err);
       textChannel
-        ?.send(`YouTube stream failed: **${next.title}**`)
+        ?.send(`YouTube stream failed: **${next.title}** (${shortError(err)})`)
         .catch(() => {});
       q.player.stop();
     });
@@ -83,7 +96,7 @@ function playNext(guildId, textChannel) {
   } catch (err) {
     console.error("Resource error:", err);
     textChannel
-      ?.send(`Failed to start: **${next.title}**`)
+      ?.send(`Failed to start: **${next.title}** (${shortError(err)})`)
       .catch(() => {});
     playNext(guildId, textChannel);
   }
@@ -91,6 +104,10 @@ function playNext(guildId, textChannel) {
 
 client.once("clientReady", async () => {
   try {
+    if (!TOKEN || !CLIENT_ID) {
+      console.error("Missing DISCORD_TOKEN or CLIENT_ID in environment variables.");
+      return;
+    }
     const rest = new REST({ version: "10" }).setToken(TOKEN);
     await rest.put(Routes.applicationCommands(CLIENT_ID), { body: commands });
     console.log(`Music bot online: ${client.user.tag}`);
@@ -120,8 +137,12 @@ client.on("interactionCreate", async (i) => {
       let title = query;
 
       if (ytdl.validateURL(query)) {
-        const info = await ytdl.getInfo(query);
-        title = info.videoDetails.title;
+        try {
+          const info = await ytdl.getInfo(query);
+          title = info.videoDetails.title || query;
+        } catch (infoErr) {
+          console.error("ytdl.getInfo failed:", infoErr);
+        }
       } else {
         const video = await YouTubeSR.searchOne(query);
         if (!video?.url) {
@@ -141,9 +162,12 @@ client.on("interactionCreate", async (i) => {
 
         try {
           await entersState(connection, VoiceConnectionStatus.Ready, 15_000);
-        } catch {
+        } catch (connErr) {
+          console.error("Voice connection failed:", connErr);
           connection.destroy();
-          return i.editReply("Could not connect to the voice channel.");
+          return i.editReply(
+            `Could not connect to the voice channel (${shortError(connErr)}).`
+          );
         }
 
         const player = createAudioPlayer();
@@ -156,7 +180,7 @@ client.on("interactionCreate", async (i) => {
         player.on("error", (err) => {
           console.error("Audio error:", err);
           i.channel
-            ?.send("Playback error occurred, skipping...")
+            ?.send(`Playback error: ${shortError(err)}`)
             .catch(() => {});
           playNext(i.guildId, i.channel);
         });
@@ -185,9 +209,7 @@ client.on("interactionCreate", async (i) => {
     } catch (err) {
       console.error("YouTube play error:", err);
       await i
-        .editReply(
-          "Failed to load this YouTube video (blocked or unavailable)."
-        )
+        .editReply(`Failed to load: ${shortError(err)}`)
         .catch(() => {});
     }
   }
