@@ -1,16 +1,14 @@
 {
   "name": "p4-music",
   "version": "1.0.0",
-  "type": "module",
+  "description": "Discord music bot powered by Lavalink v4 and Shoukaku",
   "main": "index.js",
   "scripts": {
     "start": "node index.js"
   },
   "dependencies": {
-    "@discordjs/voice": "^0.17.0",
-    "@distube/ytdl-core": "^4.16.4",
-    "discord.js": "^14.16.0",
-    "libsodium-wrappers": "^0.7.15",
-    "youtube-sr": "^4.3.0"
+    "discord.js": "^14.16.3",
+    "dotenv": "^16.4.7",
+    "shoukaku": "^4.1.0"
   }
 }
