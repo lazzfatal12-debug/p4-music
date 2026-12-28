@@ -52,21 +52,33 @@ function playNext(guildId, textChannel) {
   }
 
   q.current = next;
-  const resource = createAudioResource(next.url);
-  q.player.play(resource);
-  textChannel?.send(`Now playing: **${next.url}**`).catch(() => {});
+
+  try {
+    const resource = createAudioResource(next.url);
+    q.player.play(resource);
+    textChannel?.send(`Now playing: **${next.url}**`).catch(() => {});
+  } catch (err) {
+    console.error("Resource error:", err);
+    textChannel?.send(`Failed to load: **${next.url}**`).catch(() => {});
+    playNext(guildId, textChannel);
+  }
 }
 
 client.once("clientReady", async () => {
-  const rest = new REST({ version: "10" }).setToken(TOKEN);
-  await rest.put(Routes.applicationCommands(CLIENT_ID), { body: commands });
-  console.log(`Music bot online: ${client.user.tag}`);
+  try {
+    const rest = new REST({ version: "10" }).setToken(TOKEN);
+    await rest.put(Routes.applicationCommands(CLIENT_ID), { body: commands });
+    console.log(`Music bot online: ${client.user.tag}`);
+  } catch (err) {
+    console.error("Command registration error:", err);
+  }
 });
 
 client.on("interactionCreate", async (i) => {
   if (!i.isChatInputCommand()) return;
 
   const voiceChannel = i.member?.voice?.channel;
+
   if (i.commandName === "play") {
     if (!voiceChannel) {
       return i.reply({
@@ -76,48 +88,68 @@ client.on("interactionCreate", async (i) => {
     }
 
     const url = i.options.getString("url", true).trim();
-    await i.deferReply();
-
-    let q = queues.get(i.guildId);
-    if (!q) {
-      const connection = joinVoiceChannel({
-        channelId: voiceChannel.id,
-        guildId: i.guildId,
-        adapterCreator: i.guild.voiceAdapterCreator,
-      });
-
-      const player = createAudioPlayer();
-      connection.subscribe(player);
-
-      q = { connection, player, tracks: [], current: null };
-      queues.set(i.guildId, q);
-
-      player.on(AudioPlayerStatus.Idle, () => playNext(i.guildId, i.channel));
-      player.on("error", (err) => {
-        console.error("Audio error:", err);
-        playNext(i.guildId, i.channel);
-      });
-
-      connection.on(VoiceConnectionStatus.Disconnected, async () => {
-        try {
-          await Promise.race([
-            entersState(connection, VoiceConnectionStatus.Signalling, 5_000),
-            entersState(connection, VoiceConnectionStatus.Connecting, 5_000),
-          ]);
-        } catch {
-          connection.destroy();
-          queues.delete(i.guildId);
-        }
+    if (!/^https?:\/\//i.test(url)) {
+      return i.reply({
+        content: "Please provide a valid direct http/https audio URL.",
+        ephemeral: true,
       });
     }
 
-    q.tracks.push({ url, requestedBy: i.user.id });
+    await i.deferReply();
 
-    if (!q.current) {
-      playNext(i.guildId, i.channel);
-      await i.editReply(`Queued & started: **${url}**`);
-    } else {
-      await i.editReply(`Added to queue (#${q.tracks.length}): **${url}**`);
+    try {
+      let q = queues.get(i.guildId);
+      if (!q) {
+        const connection = joinVoiceChannel({
+          channelId: voiceChannel.id,
+          guildId: i.guildId,
+          adapterCreator: i.guild.voiceAdapterCreator,
+        });
+
+        try {
+          await entersState(connection, VoiceConnectionStatus.Ready, 15_000);
+        } catch {
+          connection.destroy();
+          return i.editReply("Could not connect to the voice channel.");
+        }
+
+        const player = createAudioPlayer();
+        connection.subscribe(player);
+
+        q = { connection, player, tracks: [], current: null };
+        queues.set(i.guildId, q);
+
+        player.on(AudioPlayerStatus.Idle, () => playNext(i.guildId, i.channel));
+        player.on("error", (err) => {
+          console.error("Audio error:", err);
+          i.channel?.send("Playback error occurred, skipping...").catch(() => {});
+          playNext(i.guildId, i.channel);
+        });
+
+        connection.on(VoiceConnectionStatus.Disconnected, async () => {
+          try {
+            await Promise.race([
+              entersState(connection, VoiceConnectionStatus.Signalling, 5_000),
+              entersState(connection, VoiceConnectionStatus.Connecting, 5_000),
+            ]);
+          } catch {
+            connection.destroy();
+            queues.delete(i.guildId);
+          }
+        });
+      }
+
+      q.tracks.push({ url, requestedBy: i.user.id });
+
+      if (!q.current) {
+        playNext(i.guildId, i.channel);
+        await i.editReply(`Queued & started: **${url}**`);
+      } else {
+        await i.editReply(`Added to queue (#${q.tracks.length}): **${url}**`);
+      }
+    } catch (err) {
+      console.error("Play command error:", err);
+      await i.editReply("An error occurred while trying to play that URL.").catch(() => {});
     }
   }
 
